@@ -1,13 +1,13 @@
 # MuJoCo-ROS2 project
 
 A simulated robot workcell: a UR5e with a gripper, a table, two bins and red and blue objects on the
-table. Your task is to build the components that let the robot sort the objects into the bins:
+table. The project includes the components that detect and sort the objects:
 
 | Folder | Component |
 |---|---|
 | `docker-mujoco-sim/` | The simulation. **Given**, as a ready-made Docker image plus its interface package `mujoco_sim_msgs`; see its [README](docker-mujoco-sim/README.md) |
-| `docker-object-detection/` | Object detection. **Your task** |
-| `docker-task-planning/` | Task planning. **Your task** |
+| `docker-object-detection/` | RGB-D color object detection |
+| `docker-task-planning/` | Pick-and-place task planning |
 
 Each component runs in a Docker container of its own. The components talk to each other only
 through ROS 2 (Humble) topics, services and actions.
@@ -29,7 +29,14 @@ through ROS 2 (Humble) topics, services and actions.
    Without GPU access in Docker (e.g. a Linux VM on a Mac): `docker compose -f docker-compose.yml -f docker-compose.nogpu.yml up sim`
    (see "Without GPU access" in the simulation README).
 
-3. Explore the interfaces of the simulation, e.g. move the robot from the command line.
+3. Build and start the project with `docker compose up --build`; the planner starts sorting
+   automatically. For unit and end-to-end testing, see [TESTING.md](TESTING.md).
+
+## Project documentation
+
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — architecture, algorithms and implementation decisions
+- [TESTING.md](TESTING.md) — build, unit-test, interface and full simulation test instructions
+- [PRUEFUNGSVORBEREITUNG.md](PRUEFUNGSVORBEREITUNG.md) — exam preparation with questions and answers
 
 ## Structure of a component
 
