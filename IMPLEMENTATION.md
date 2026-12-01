@@ -1,127 +1,188 @@
-# Umsetzung der Bauteilsortierung
+# Implementierungsdokumentation: MuJoCo-ROS2 Bauteilsortierung
 
-## Projektziel und Aufbau
+Dieses Dokument erklärt den Aufbau, die Funktionsweise und alle Designentscheidungen des Projekts von Grund auf. Es orientiert sich direkt an der Aufgabenstellung aus `06_projekt.pdf` und verknüpft die Theorie mit den konkreten Dateien im Repository.
 
-Die Simulation enthält einen UR5e mit Greifer, eine RGB-D-Kamera, einen Tisch sowie rote und blaue
-Bauteile. Die Bauteile werden anhand ihrer Farbe erkannt und in getrennte Behälter sortiert:
+---
 
-- Rot kommt in den linken Behälter bei `x = -0.4 m`.
-- Blau kommt in den rechten Behälter bei `x = +0.4 m`.
+## 1. Projektziel und Abgleich mit `06_projekt.pdf`
 
-Die Komponenten laufen getrennt und tauschen Daten ausschließlich über ROS 2 aus:
+Ein UR5e-Roboter mit Robotiq-2F-85-Greifer soll rote und blaue Bauteile auf einem Arbeitstisch erkennen und in zwei getrennte Behälter sortieren:
 
-| Komponente | Aufgabe |
-|---|---|
-| `docker-mujoco-sim/` | Vorgegebene Simulation, Kamera, Roboterbewegung und Greifer |
-| `docker-object-detection/` | RGB-D-Verarbeitung und Publizieren erkannter Objektpositionen |
-| `docker-task-planning/` | Pick-and-Place-Ablauf und Auswahl des passenden Behälters |
+- **Rote Bauteile** $\rightarrow$ linker Behälter (`left_bin`) bei $x = -0{,}40\text{ m},\; y = 0{,}45\text{ m}$
+- **Blaue Bauteile** $\rightarrow$ rechter Behälter (`right_bin`) bei $x = +0{,}40\text{ m},\; y = 0{,}45\text{ m}$
 
-Die ROS-2-Workspaces und ihre Dockerfiles liegen in den jeweiligen Komponentenordnern. Jeder
-Container wird aus seinem eigenen Build-Kontext gebaut. Der Planungs-Container enthält deshalb eine
-eigene Kopie von `mujoco_sim_msgs`, dem Paket mit der Simulations-Action und dem Greifer-Service.
+### Container-Architektur
 
-## Datenfluss und Schnittstellen
+Wie in `06_projekt.pdf` (Folie 2) vorgegeben, ist das System in drei voneinander unabhängige Docker-Container aufgeteilt, die ausschließlich über **ROS 2 Humble (DDS)** kommunizieren:
 
-1. Die Simulation publiziert `/mj/camera/rgb`, `/mj/camera/depth`,
-   `/mj/camera/camera_info` und `/mj/camera/extrinsics`.
-2. Der Erkennungs-Node synchronisiert RGB- und Tiefenbilder und publiziert:
-   - `/detect_red_object` als `geometry_msgs/PoseArray`
-   - `/detect_blue_object` als `geometry_msgs/PoseArray`
-3. Beide Nachrichten verwenden `header.frame_id = "world"`. Jede Pose markiert die erkannte
-   Objektposition; die Orientierung ist zunächst neutral.
-4. Der Planungs-Node nutzt `/mj/move_to_pose` (Action `mujoco_sim_msgs/MoveToPose`) für
-   Bewegungen und `/mj/move_gripper` (Service `mujoco_sim_msgs/MoveGripper`) zum Öffnen und
-   Schließen des Greifers.
+| Service in `docker-compose.yml` | Container-Name | Entsprechung in `06_projekt.pdf` | Aufgabe |
+|---|---|---|---|
+| `sim` | `mujoco-sim` | `mujoco-ros2-sim` | Vorgegebene MuJoCo-Simulation (Roboter, Greifer, RGB-D-Kamera) |
+| `object_detection` | `mujoco-detection` | `mujoco-detection` | Farb- und Tiefenbildauswertung, Berechnung der 3D-Objektpositionen |
+| `task_planning` | `mujoco-planning` | `mujoco-planning` | Pick-and-Place-Ablaufplanung und Ansteuerung von Roboter & Greifer |
 
-Alle drei Container verwenden dieselbe `ROS_DOMAIN_ID` und das Host-Netzwerk, damit DDS die
-Komponenten miteinander verbinden kann.
+Jeder eigene Container liegt in einem eigenen Ordner (`docker-object-detection/` bzw. `docker-task-planning/`) mit eigenem `Dockerfile` und eigenem `ros2_ws/`. Weil Docker beim Bauen (`docker compose build`) jeweils nur den eigenen Ordner als Build-Kontext sieht, besitzt `docker-task-planning/ros2_ws/src/` eine eigene Kopie von `mujoco_sim_msgs`, damit der Planungs-Container die Action- und Service-Definitionen der Simulation kennt.
 
-## Objekterkennung
+### Workcell-Koordinaten (Roboterrahmen `world`)
 
-Der Node `object_detection_node` in
-[`docker-object-detection/ros2_ws/src/object_detection/object_detection/node.py`](./docker-object-detection/ros2_ws/src/object_detection/object_detection/node.py)
-arbeitet in folgenden Schritten:
+Alle Koordinaten beziehen sich auf das Roboter-Basiskoordinatensystem `world` (Ursprung in der Roboterbasis auf der Tischoberfläche, $+z$ zeigt nach oben, $+y$ in den Arbeitsraum nach vorn, $+x$ nach rechts aus Sicht des Roboters):
 
-1. RGB- und Tiefenbilder werden mit `ApproximateTimeSynchronizer` gepaart. Die Kamerainformationen
-   und die Transformation der Kamera in `world` werden separat zwischengespeichert.
-2. Das RGB-Bild wird in HSV umgewandelt. Rot wird über zwei Hue-Bereiche, Blau über einen
-   Hue-Bereich erkannt. Mindestwerte für Sättigung und Helligkeit entfernen blasse Bildbereiche.
-3. Morphologische Öffnung und Schließung reduzieren Bildrauschen und schließen kleine Lücken.
-   Zusammenhängende Komponenten unter 80 Pixeln werden verworfen.
-4. Aus den gültigen Tiefenwerten der Komponente wird der Median gebildet. Ungültige, nicht endliche
-   oder nicht positive Tiefenwerte werden ignoriert.
-5. Ein Pixel `(u, v)` mit Tiefe `d` wird anhand der Kameraintrinsik in den Kamerarahmen überführt:
+- **Tisch:** $1{,}20 \times 1{,}00\text{ m}$, Oberfläche bei $z = 0{,}0\text{ m}$, Boden bei $z = -0{,}75\text{ m}$
+- **Linker Behälter (`left_bin`, Rot):** Zentrum $(-0{,}40,\; 0{,}45)\text{ m}$, Außenmaß $0{,}30 \times 0{,}40 \times 0{,}12\text{ m}$ (Oberkante bei $z = 0{,}12\text{ m}$)
+- **Rechter Behälter (`right_bin`, Blau):** Zentrum $(+0{,}40,\; 0{,}45)\text{ m}$, Außenmaß $0{,}30 \times 0{,}40 \times 0{,}12\text{ m}$
+- **Suchbereich der Erkennung (`detection search area`, Folie 3):**
+  - $x \in [-0{,}25,\; +0{,}25]\text{ m}$ (genau der freie Bereich zwischen beiden Behältern)
+  - $y \in [0{,}20,\; 0{,}80]\text{ m}$ (Arbeitsfläche vor dem Roboter bis zur Tischkante)
+  - $z \in [0{,}005,\; 0{,}15]\text{ m}$ (oberhalb der Tischoberfläche, deckt alle Bauteile bis $10\text{ cm}$ Höhe ab)
+- **Home-Pose des Roboters:** TCP bei $(-0{,}134,\; 0{,}25,\; 0{,}40)\text{ m}$ — zurückgezogen außerhalb des Kamerablickfelds auf den Suchbereich.
 
-   ```text
-   x = (u - cx) * d / fx
-   y = (v - cy) * d / fy
-   z = d
-   ```
+---
 
-   Anschließend wird der Punkt mit der Quaternion und Translation aus
-   `/mj/camera/extrinsics` nach `world` transformiert.
-6. Nur Punkte im Sortierbereich werden publiziert. Die Standardgrenzen sind
-   `-0.28 m <= x <= 0.28 m` und `0.005 m <= z <= 0.15 m`. Damit werden die Behälter außerhalb des
-   freien Arbeitsbereichs sowie Bildartefakte unterhalb des Tisches oder deutlich über den bekannten
-   Objekten herausgefiltert.
+## 2. ROS-2-Kommunikation und Docker-Vernetzung
 
-Die ROS-Parameter für Mindestfläche, Sättigung und Helligkeit, Synchronisationsfenster und
-Arbeitsbereich lassen sich beim Start des Nodes überschreiben. Die Hue-Bereiche für Rot und Blau
-sind im Erkennungsalgorithmus festgelegt.
+### Warum Docker + `network_mode: host`?
 
-## Planung und Pick-and-Place
+Alle drei Services in `docker-compose.yml` nutzen `network_mode: host`, `ipc: host` und dieselbe `ROS_DOMAIN_ID` (Standard: `0`). Dadurch teilen sich die Container den Netzwerk-Stack des Hosts, sodass ROS 2 DDS (über UDP-Multicast/Unicast) die Nodes automatisch findet. `ROS_LOCALHOST_ONLY=1` darf **nicht** gesetzt werden, weil der Simulationscontainer darüber keine Service-/Action-Antworten über Container-Grenzen hinweg zustellt.
 
-Der Node `planning_node` in
-[`docker-task-planning/ros2_ws/src/task_planning/task_planning/node.py`](./docker-task-planning/ros2_ws/src/task_planning/task_planning/node.py)
-prüft regelmäßig, ob aktuelle Erkennungen vorliegen. Positionen älter als zwei Sekunden werden
-ignoriert. Pro Zyklus wird ein Ziel ausgewählt; bereits bearbeitete Positionen werden innerhalb
-eines Radius von 4,5 cm für die Laufzeit des Nodes unterdrückt.
+### Schnittstellenübersicht
 
-Für jedes Ziel führt der Node diesen Ablauf aus:
+```text
++-------------------+        /mj/camera/rgb, depth,         +------------------------+
+|                   |        camera_info, extrinsics        |                        |
+|   mujoco-sim      | ------------------------------------> |   mujoco-detection     |
+|  (vorgegeben)     |                                       | Node: /object_detection|
+|                   | <------------------------------------ |                        |
++-------------------+   Action: /mj/move_to_pose            +------------------------+
+         ^              Service: /mj/move_gripper                      |
+         |                                                             | Topics (PoseArray):
+         |                                                             | /detect_red_object
+         |                                                             | /detect_blue_object
+         |              +------------------------+                     | (+ /object_detection/debug_image)
+         +------------- |    mujoco-planning     | <-------------------+
+                        | Node: /planning_node   |
+                        +------------------------+
+```
 
-1. Greifer auf `0.085 m` öffnen.
-2. Über dem Objekt eine Anfahrpose auf mindestens `z = 0.30 m` anfahren.
-3. Zum Greifpunkt absenken. Da die Kamera die sichtbare Oberfläche erfasst, liegt der Greifpunkt
-   standardmäßig 2,5 cm darunter, mindestens jedoch bei `z = 0.01 m`.
-4. Greifer auf `0.0 m` schließen und `object_grasped` aus der Service-Antwort auswerten.
-5. Das Objekt auf `z = 0.35 m` anheben.
-6. Über den zentralen Transitpunkt `(0.0, 0.45, 0.35) m` zum passenden Behälter fahren.
-7. Auf `z = 0.20 m` absenken, öffnen und anschließend wieder auf die sichere Höhe zurückfahren.
+**Warum welche ROS-2-Kommunikationsart gewählt wurde:**
 
-Der Greifer zeigt bei der Abwärtsbewegung nach unten; dafür wird die Quaternion
-`(x=1, y=0, z=0, w=0)` verwendet. Der zentrale Transitpunkt ist wichtig, weil die Simulation
-geradlinige Bewegungen ausführt und die inverse Kinematik manche direkten Wege vom hinteren
-Arbeitsbereich zu einem Behälter ablehnt.
+- **Topics (`geometry_msgs/PoseArray`) für `/detect_red_object` und `/detect_blue_object`:**
+  Die Kamera liefert kontinuierlich Bilder (~30 Hz bzw. mit Software-Rendering wenige Hz). Die Erkennung verarbeitet jedes Bildpaar fortlaufend und veröffentlicht die aktuellen Objektpositionen pro Farbe als `PoseArray` mit `header.frame_id = "world"`. Das ermöglicht ein direktes Beobachten per `ros2 topic echo` und erfordert kein zusätzliches eigenes Interface-Paket (wie es bei einem benutzerdefinierten Service nötig wäre).
+- **Debug-Topic (`sensor_msgs/Image`) `/object_detection/debug_image`:**
+  Zeichnet erkannte Bounding-Boxen, Schwerpunkte und Weltkoordinaten direkt in ein RGB-Bild ein, damit die Erkennung in `rqt_image_view` visuell kontrolliert werden kann (wie in `06_projekt.pdf`, Folie 4).
+- **Action (`/mj/move_to_pose`, Typ `mujoco_sim_msgs/MoveToPose`) für Roboterbewegungen:**
+  Eine Verfahrbewegung dauert mehrere Sekunden, kann Fortschritt (`feedback`) melden und ein abschließendes Ergebnis (`success`, `message`, Positions-/Orientierungsfehler) liefern — genau dafür sind ROS-2-Actions gedacht. Das reine Topic `/mj/set_target_robot_pose` wäre „Fire and Forget“ ohne Rückmeldung, ob die Pose erreicht oder wegen fehlender inverser Kinematik (IK) abgelehnt wurde.
+- **Service (`/mj/move_gripper`, Typ `mujoco_sim_msgs/MoveGripper`) für den Greifer:**
+  Der Greiferbefehl ist ein einzelner Request/Response-Aufruf: Der Service schließt/öffnet die Finger, wartet bis zum Stillstand und meldet neben `success` und der gemessenen Öffnungsweite `width` auch das Flag `object_grasped` zurück.
 
-Fehler der Bewegungs-Action oder des Greifer-Service werden protokolliert. Bei einem Fehler hält der
-Planner an, statt weitere Objekte mit unklarem Roboter- oder Greiferzustand zu bearbeiten. Ein
-fehlgeschlagener Griff wird nach dem Zurückfahren ignoriert; ein neuer Versuch ist nicht
-automatisiert.
+---
 
-## Docker-Integration
+## 3. Komponente 1: Objekterkennung (`docker-object-detection`)
 
-`docker-compose.yml` startet die drei Services `sim`, `object_detection` und `task_planning`.
-Die beiden studentischen Images werden aus `docker-object-detection/` und
-`docker-task-planning/` gebaut. Beim Planungs-Image wird `mujoco_sim_msgs` im eigenen Workspace
-mitgebaut, damit der Container die Action- und Service-Typen kennt.
+Die Erkennung ist bewusst in zwei Dateien aufgeteilt:
 
-Zum Starten siehe [TESTING.md](./TESTING.md). Die Projekt-README und die vollständige
-Simulationsbeschreibung stehen in [README.md](./README.md) und
-[`docker-mujoco-sim/README.md`](./docker-mujoco-sim/README.md).
+- [`vision.py`](docker-object-detection/ros2_ws/src/object_detection/object_detection/vision.py): Reine Bildverarbeitungs- und Geometriefunktionen mit NumPy/OpenCV — **ohne ROS-Abhängigkeit**, daher schnell und deterministisch mit Unit-Tests prüfbar.
+- [`node.py`](docker-object-detection/ros2_ws/src/object_detection/object_detection/node.py): Der ROS-2-Node `ObjectDetectionNode` (Node-Name `/object_detection`), der die Topics abonniert, synchronisiert, `vision.py` aufruft und die Ergebnisse publiziert.
 
-## Verifikation und bekannte Grenzen
+### Ablauf Schritt für Schritt
 
-Am 29.11.2026 wurden beide Images mit ROS 2 Humble gebaut. Die Tests im finalen Image bestanden:
+1. **Kalibrierung und Synchronisation (`node.py`):**
+   - `/mj/camera/camera_info` (intrinsische Kameraparameter $f_x, f_y, c_x, c_y$) und `/mj/camera/extrinsics` (Pose der Kamera im `world`-Frame) werden zwischengespeichert.
+   - `/mj/camera/rgb` und `/mj/camera/depth` nutzen `qos_profile_sensor_data` (*Best Effort*), weil bei hochfrequenten Kameradaten ein einzelner verlorener Frame unwichtig ist und immer das neueste Bild zählt.
+   - Da RGB- und Tiefenbild als zwei getrennte Nachrichten ankommen, paart `ApproximateTimeSynchronizer` beide Bilder innerhalb von `sync_slop_seconds = 0.1 s`.
 
-- Erkennung: 6 Tests erfolgreich.
-- Planung: 4 Tests erfolgreich.
-- Live-Simulation: 8 Sortierzyklen erfolgreich, ohne Abbruch des abschließenden Planner-Laufs.
-- In der abschließenden Kameraaufnahme waren keine Objekte mehr im zentralen Arbeitsbereich
-  erkennbar. Sichtbare rote bzw. blaue Erkennungen befanden sich im jeweils passenden Behälterbereich.
+2. **Farbsegmentierung im HSV-Farbraum (`build_color_masks`):**
+   - RGB wird mit `cv2.cvtColor(..., cv2.COLOR_RGB2HSV)` nach HSV konvertiert. Im Gegensatz zu RGB trennt HSV den Farbton (*Hue*) von Sättigung (*Saturation*) und Helligkeit (*Value*).
+   - OpenCV skaliert Hue auf `[0, 179]`. Da Rot auf dem Farbkreis bei `0°`/`360°` liegt, benötigt Rot zwei Bereiche: `hue <= 12` oder `hue >= 168`. Blau liegt mittig bei `90 <= hue <= 140`.
+   - `min_saturation = 70` und `min_value = 35` unterdrücken graue/weiße Tischflächen und dunkle Schatten.
 
-Die Behälterwände und übereinander liegende Teile können die Kamera verdecken; deshalb wird die
-Anzahl aller abgelegten Teile nicht allein aus einer einzelnen Kameraufnahme abgeleitet. Die
-Erkennung ist außerdem auf die feste Workcell und deren Farben kalibriert. Sie klassifiziert keine
-Objektgeometrie und verwendet für alle Teile denselben Greifhöhen-Offset. Die Simulation prüft bei
-der geradlinigen Action keine Kollisionen. Für andere Workcells oder reale Hardware müssen
-Arbeitsbereich, Kalibrierung, Greifpunkte und Bewegungsplanung erneut validiert werden.
+3. **Rauschunterdrückung und Blob-Suche (`build_color_masks`, `component_centers`):**
+   - `MORPH_OPEN` (Erosion + Dilatation mit 3×3-Kernel) entfernt einzelne Störpixel.
+   - `MORPH_CLOSE` (Dilatation + Erosion) schließt kleine Löcher innerhalb eines Bauteils.
+   - `cv2.connectedComponentsWithStats` findet zusammenhängende Farbflächen (*Blobs*). Flächen unter `min_component_area = 80` Pixel werden verworfen; von größeren Blobs wird der 2D-Schwerpunkt `(u, v)` übernommen.
+
+4. **Tiefenbestimmung per Median (`valid_depth_median`):**
+   - Alle Tiefenwerte innerhalb des Blobs (`depth_image[component]`) werden auf endliche, positive Werte (`> 0.0`) gefiltert.
+   - Der **Median** ist deutlich robuster gegenüber einzelnen fehlerhaften Tiefenpixeln am Objektrand als ein einfacher Mittelwert oder ein einzelner Pixelwert.
+
+5. **3D-Rekonstruktion und Frame-Transformation (`pixel_to_camera`, `camera_to_world`):**
+   - Mit dem Lochkameramodell wird aus Pixel `(u, v)` und Tiefe `d` der 3D-Punkt im Kamerakoordinatensystem berechnet:
+     $$x_{\text{cam}} = \frac{(u - c_x) \cdot d}{f_x}, \quad y_{\text{cam}} = \frac{(v - c_y) \cdot d}{f_y}, \quad z_{\text{cam}} = d$$
+   - Anschließend wird dieser Punkt mit Quaternion $q = (q_x, q_y, q_z, q_w)$ (vorher normiert) und Translation $\mathbf{t}$ aus `/mj/camera/extrinsics` in den Roboterrahmen `world` gedreht und verschoben:
+     $$\mathbf{p}_{\text{world}} = R(\mathbf{q})\,\mathbf{p}_{\text{cam}} + \mathbf{t}$$
+
+6. **Arbeitsbereichsfilter (`inside_sorting_workspace`):**
+   - Nur Punkte innerhalb des definierten Suchbereichs ($x \in [-0{,}25,\; 0{,}25]$, $y \in [0{,}20,\; 0{,}80]$, $z \in [0{,}005,\; 0{,}15]$) werden publiziert. Dadurch werden der blaue MuJoCo-Boden ($z = -0{,}75\text{ m}$), der Tisch ($z \approx 0$), bereits einsortierte Objekte in den Behältern ($|x| > 0{,}25$) sowie Bereiche außerhalb des Arbeitsfeldes zuverlässig ausgeschlossen.
+
+---
+
+## 4. Komponente 2: Aufgabenplanung (`docker-task-planning`)
+
+Auch die Planung ist sauber in reine Hilfsfunktionen und ROS-2-Ausführung getrennt:
+
+- [`planning_utils.py`](docker-task-planning/ros2_ws/src/task_planning/task_planning/planning_utils.py): Konstanten (`BIN_POSITIONS`, `WORKCELL_TRANSIT_POSITION`, `HOME_POSITION`), Zielauswahl, Greifhöhenberechnung und Wegpunkt-Sequenzen (`build_pick_steps`, `build_place_steps`, `build_retreat_steps`).
+- [`node.py`](docker-task-planning/ros2_ws/src/task_planning/task_planning/node.py): Der ROS-2-Node `PlanningNode` (`/planning_node`), der Erkennungen empfängt und die Schritt-Warteschlange asynchron über Action- und Service-Callbacks abarbeitet.
+
+### Ablauf eines Sortierzyklus
+
+1. **Zielauswahl (`_planning_tick` + `choose_candidate`):**
+   - Alle `0.5 s` prüft ein Timer, ob der Roboter frei ist (`not _active and not _halted`) und die Server `/mj/move_to_pose` sowie `/mj/move_gripper` bereit sind.
+   - Erkennungen älter als `2.0 s` werden verworfen.
+   - Aus den gültigen Positionen wird das Objekt mit der geringsten planaren Entfernung $x^2 + y^2$ zur Roboterbasis gewählt, sofern keine bereits bearbeitete Position derselben Farbe innerhalb von `ignore_radius_meters = 0.045 m` liegt.
+
+2. **Greifhöhe (`grasp_height`):**
+   - Die Kamera sieht von schräg oben auf die sichtbare Oberfläche eines Objekts ($z_{\text{surface}}$). Zum sicheren seitlichen Greifen fährt der TCP um `grasp_surface_offset_meters = 0.025 m` tiefer, mindestens aber auf `minimum_grasp_height_meters = 0.01 m`, damit der Greifer nicht in den Tisch fährt.
+   - Die Orientierung des Greifers ist konstant $(x = 1{,}0,\; y = 0{,}0,\; z = 0{,}0,\; w = 0{,}0)$, sodass der Greifer senkrecht nach unten zeigt.
+
+3. **Schritt-Warteschlange (`_step_queue` und `_run_next_step`):**
+   - In ROS 2 darf man innerhalb von Callbacks nicht mit `time.sleep()` oder blockierendem Warten arbeiten, weil sonst `rclpy.spin()` blockiert und eingehende Action-/Service-Antworten gar nicht mehr verarbeitet werden.
+   - Statt tief verschachtelter Lambdas nutzt `PlanningNode` eine übersichtliche Schrittliste (`_step_queue`). Sobald ein Action- oder Service-Callback erfolgreich zurückkehrt, startet `_run_next_step()` automatisch den nächsten Eintrag:
+     - **Pick-Phase (`build_pick_steps`):**
+       1. Greifer öffnen (`0.085 m`)
+       2. Über Objekt fahren (`approach_height = 0.30 m`)
+       3. Auf Greifhöhe absenken (`grasp_z`)
+       4. Greifer schließen (`0.0 m`)
+     - **Greifprüfung (`_on_gripper_response`):**
+       - Ist `response.object_grasped == True`, wird die **Place-Phase (`build_place_steps`)** eingereiht:
+         1. Senkrecht über Objekt anheben (`clearance_height = 0.35 m`)
+         2. Zum zentralen Transitpunkt `(0.0, 0.45, 0.35)` fahren
+         3. Über den passenden Behälter fahren (`red -> (-0.40, 0.45, 0.35)`, `blue -> (+0.40, 0.45, 0.35)`)
+         4. In den Behälter absenken (`drop_height = 0.20 m`)
+         5. Greifer öffnen (`0.085 m`)
+         6. **Senkrecht aus dem Behälter anheben** `(bin_x, bin_y, 0.35)`
+         7. **Über den zentralen Transitpunkt** `(0.0, 0.45, 0.35)` zurückfahren
+         8. In die **`HOME_POSITION`** `(-0.134, 0.25, 0.40)` zurückkehren
+       - Ist `response.object_grasped == False`, wird die **Rückzugs-Sequenz (`build_retreat_steps`)** gefahren (`approach -> clearance -> transit -> home`), das Ziel vermerkt und der Planner bleibt aktiv für weitere Objekte.
+
+4. **Warum der zentrale Transitpunkt und die Rückkehr zur `HOME_POSITION`?**
+   - Die Simulation verfährt den TCP immer **auf einer geraden Linie** und lehnt eine Bewegung vorab ab, falls unterwegs keine IK-Lösung existiert. Direkte Diagonalwege aus dem hinteren Arbeitsraum oder aus dem Behälter heraus schlagen dadurch leicht fehl. Der Punkt `(0.0, 0.45, 0.35)` teilt den Weg in zwei kurze, sicher erreichbare Geraden und hält auf `z = 0.35 m` genügend Abstand zu Behälterwänden (`0.12 m`) und hohen Bauteilen (`0.10 m`).
+   - Nach jedem Zyklus kehrt der Roboter in `HOME_POSITION` zurück, damit der Roboterarm bei der nächsten Erkennung nicht über dem Tisch hängt und das Kamerabild verdeckt. Gleichzeitig werden in `_finish_cycle()` die Zeitstempel der letzten Erkennungen zurückgesetzt, sodass der Planner sicher auf ein frisches Kamerabild wartet.
+
+5. **Fehlerbehandlung (`_abort`):**
+   - Schlägt ein Service- oder Action-Aufruf technisch fehl (z. B. ungültige Pose oder IK-Fehler), setzt `_abort()` das Flag `_halted = True` und protokolliert eine Fehlermeldung. Das verhindert Folgekollisionen mit einem eventuell noch gehaltenen Bauteil.
+
+---
+
+## 5. Leitfaden für eigene Anpassungen
+
+Wenn in der Prüfung oder beim Weiterentwickeln Änderungen gewünscht sind, findest du hier die genauen Stellen:
+
+- **Weitere Farbe hinzufügen (z. B. Grün + dritter Behälter):**
+  1. In `vision.py` (`build_color_masks`): dritten HSV-Hue-Bereich (für Grün ca. `35 <= hue <= 85`) definieren und zurückgeben.
+  2. In `node.py` (`object_detection`): dritten Publisher `/detect_green_object` anlegen und `_detect_and_publish` dafür aufrufen.
+  3. In `planning_utils.py`: `BIN_POSITIONS["green"] = (...)` ergänzen und in `choose_candidate` über `BIN_POSITIONS.keys()` iterieren.
+  4. In `task_planning/node.py`: Subscription auf `/detect_green_object` hinzufügen und `_detection_positions` / `_detection_received_at` um `"green"` erweitern.
+- **Suchbereich oder Behälterkoordinaten ändern:**
+  - Suchbereich: Parameter `workspace_x_min_meters`, `workspace_x_max_meters`, `workspace_y_min_meters`, `workspace_y_max_meters`, `workspace_z_min_meters`, `workspace_z_max_meters` in `docker-object-detection/.../node.py` (oder beim Start per `--ros-args -p ...`).
+  - Behälter/Transit: `BIN_POSITIONS` und `WORKCELL_TRANSIT_POSITION` in `docker-task-planning/.../planning_utils.py`.
+- **Greif- oder Fahrhöhen anpassen:**
+  - Parameter in `docker-task-planning/.../node.py`: `approach_height_meters`, `clearance_height_meters`, `drop_height_meters`, `grasp_surface_offset_meters`, `minimum_grasp_height_meters`.
+- **Reihenfolge oder Wegpunkte ändern:**
+  - Direkt in `build_pick_steps` bzw. `build_place_steps` in `docker-task-planning/.../planning_utils.py`.
+
+---
+
+## 6. Bekannte Grenzen
+
+- **Keine Kollisionsprüfung in der Simulation:** Der Planner vermeidet Kollisionen über sichere Höhen (`0.30 m` / `0.35 m`) und den Transitpunkt, prüft aber keine echten Hinderniskontakte.
+- **Einheitlicher Greifhöhen-Offset:** Alle Bauteile nutzen denselben `grasp_surface_offset_meters = 0.025 m`. Bei deutlich flacheren oder extrem hohen Teilen müsste man die Objektgeometrie (z. B. aus Tiefenbild-Bounding-Box) mit einbeziehen.
+- **Keine Objekt-IDs / Bin-Füllstandskontrolle:** `PoseArray` liefert Positionen ohne eindeutige ID; Bauteile, die im Behälter aufeinanderfallen oder von der Behälterwand verdeckt werden, lassen sich in einer einzelnen Kameraaufnahme nicht zählen.

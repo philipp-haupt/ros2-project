@@ -2,6 +2,11 @@ import unittest
 
 from task_planning.planning_utils import (
     BIN_POSITIONS,
+    HOME_POSITION,
+    WORKCELL_TRANSIT_POSITION,
+    build_pick_steps,
+    build_place_steps,
+    build_retreat_steps,
     choose_candidate,
     grasp_height,
     is_ignored,
@@ -10,8 +15,8 @@ from task_planning.planning_utils import (
 
 class PlanningUtilsTests(unittest.TestCase):
     def test_colors_map_to_the_correct_bins(self):
-        self.assertEqual(BIN_POSITIONS["red"], (-0.4, 0.45))
-        self.assertEqual(BIN_POSITIONS["blue"], (0.4, 0.45))
+        self.assertEqual(BIN_POSITIONS["red"], (-0.40, 0.45))
+        self.assertEqual(BIN_POSITIONS["blue"], (0.40, 0.45))
 
     def test_candidate_selection_skips_recently_processed_targets(self):
         detections = {
@@ -33,6 +38,38 @@ class PlanningUtilsTests(unittest.TestCase):
     def test_grasp_height_uses_offset_and_table_clearance(self):
         self.assertAlmostEqual(grasp_height(0.08, 0.025, 0.01), 0.055)
         self.assertAlmostEqual(grasp_height(0.02, 0.025, 0.01), 0.01)
+
+    def test_pick_and_place_steps_use_safe_transit_and_return_home(self):
+        pick = build_pick_steps(
+            0.10, 0.50, 0.06, approach_height=0.30, grasp_offset=0.025, minimum_grasp_height=0.01
+        )
+        self.assertEqual(pick[0], ("gripper", 0.085))
+        self.assertEqual(pick[1], ("move", (0.10, 0.50, 0.30)))
+        self.assertAlmostEqual(pick[2][1][2], 0.035)
+        self.assertEqual(pick[3], ("gripper", 0.0))
+
+        place = build_place_steps(0.10, 0.50, "red", clearance_height=0.35, drop_height=0.20)
+        # Must lift over bin and transit before returning to home pose
+        self.assertEqual(place[0], ("move", (0.10, 0.50, 0.35)))
+        self.assertEqual(place[1], ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)))
+        self.assertEqual(place[2], ("move", (-0.40, 0.45, 0.35)))
+        self.assertEqual(place[3], ("move", (-0.40, 0.45, 0.20)))
+        self.assertEqual(place[4], ("gripper", 0.085))
+        self.assertEqual(place[5], ("move", (-0.40, 0.45, 0.35)))
+        self.assertEqual(place[6], ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)))
+        self.assertEqual(place[7], ("move", HOME_POSITION))
+
+    def test_retreat_steps_return_home_via_transit(self):
+        retreat = build_retreat_steps(0.10, 0.50, approach_height=0.30, clearance_height=0.35)
+        self.assertEqual(
+            retreat,
+            [
+                ("move", (0.10, 0.50, 0.30)),
+                ("move", (0.10, 0.50, 0.35)),
+                ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)),
+                ("move", HOME_POSITION),
+            ],
+        )
 
 
 if __name__ == "__main__":

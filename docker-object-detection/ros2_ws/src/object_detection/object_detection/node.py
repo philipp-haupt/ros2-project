@@ -1,12 +1,12 @@
+import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge, CvBridgeError
-from geometry_msgs.msg import Pose, PoseArray
+from geometry_msgs.msg import Pose, PoseArray, TransformStamped
 from message_filters import ApproximateTimeSynchronizer, Subscriber
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
-from geometry_msgs.msg import TransformStamped
 
 from object_detection.vision import (
     build_color_masks,
@@ -20,13 +20,17 @@ from object_detection.vision import (
 
 class ObjectDetectionNode(Node):
     def __init__(self):
-        super().__init__("object_detection_node")
+        super().__init__("object_detection")
+
+        # Tunable detection and workcell parameters (values match 06_projekt.pdf)
         self.declare_parameter("min_component_area", 80)
         self.declare_parameter("min_saturation", 70)
         self.declare_parameter("min_value", 35)
         self.declare_parameter("sync_slop_seconds", 0.1)
-        self.declare_parameter("workspace_x_min_meters", -0.28)
-        self.declare_parameter("workspace_x_max_meters", 0.28)
+        self.declare_parameter("workspace_x_min_meters", -0.25)
+        self.declare_parameter("workspace_x_max_meters", 0.25)
+        self.declare_parameter("workspace_y_min_meters", 0.20)
+        self.declare_parameter("workspace_y_max_meters", 0.80)
         self.declare_parameter("workspace_z_min_meters", 0.005)
         self.declare_parameter("workspace_z_max_meters", 0.15)
 
@@ -35,12 +39,19 @@ class ObjectDetectionNode(Node):
         self._extrinsics = None
         self._warned_missing_calibration = False
 
+        # Publish detected object positions separately per color as PoseArray in 'world' frame
         self._red_publisher = self.create_publisher(
             PoseArray, "/detect_red_object", 10
         )
         self._blue_publisher = self.create_publisher(
             PoseArray, "/detect_blue_object", 10
         )
+        # Optional debug image with bounding boxes for rqt_image_view
+        self._debug_publisher = self.create_publisher(
+            Image, "/object_detection/debug_image", 10
+        )
+
+        # Intrinsics and extrinsics are needed to project 2D pixels + depth into 3D 'world' coordinates
         self.create_subscription(
             CameraInfo, "/mj/camera/camera_info", self._camera_info_callback, 10
         )
@@ -51,6 +62,8 @@ class ObjectDetectionNode(Node):
             10,
         )
 
+        # Camera streams use sensor-data QoS (Best Effort) and arrive on two separate topics.
+        # ApproximateTimeSynchronizer pairs matching RGB and depth frames within sync_slop_seconds.
         rgb_subscriber = Subscriber(
             self, Image, "/mj/camera/rgb", qos_profile=qos_profile_sensor_data
         )
@@ -63,7 +76,9 @@ class ObjectDetectionNode(Node):
             slop=float(self.get_parameter("sync_slop_seconds").value),
         )
         self._synchronizer.registerCallback(self._image_callback)
-        self.get_logger().info("RGB-D color detection is ready")
+        self.get_logger().info(
+            "Ready to detect red and blue objects from '/mj/camera'"
+        )
 
     def _camera_info_callback(self, message):
         self._camera_info = message
@@ -72,6 +87,7 @@ class ObjectDetectionNode(Node):
         self._extrinsics = message.transform
 
     def _image_callback(self, rgb_message, depth_message):
+        # Wait until we received camera intrinsics and extrinsics at least once
         if self._camera_info is None or self._extrinsics is None:
             if not self._warned_missing_calibration:
                 self.get_logger().warning(
@@ -80,6 +96,7 @@ class ObjectDetectionNode(Node):
                 self._warned_missing_calibration = True
             return
 
+        # Convert ROS Image messages to NumPy arrays
         try:
             rgb_image = self._bridge.imgmsg_to_cv2(
                 rgb_message, desired_encoding="rgb8"
@@ -97,29 +114,60 @@ class ObjectDetectionNode(Node):
             )
             return
 
+        # Segment red and blue pixels in HSV color space
         red_mask, blue_mask = build_color_masks(
             rgb_image,
             min_saturation=int(self.get_parameter("min_saturation").value),
             min_value=int(self.get_parameter("min_value").value),
         )
-        self._publish_detections(
-            red_mask,
-            depth_image,
-            rgb_message,
-            self._red_publisher,
+
+        # Draw detections onto a debug image copy (useful in rqt_image_view)
+        debug_image = rgb_image.copy()
+
+        self._detect_and_publish(
+            color_name="red",
+            mask=red_mask,
+            depth_image=depth_image,
+            image_message=rgb_message,
+            publisher=self._red_publisher,
+            debug_image=debug_image,
+            box_color=(255, 60, 60),
         )
-        self._publish_detections(
-            blue_mask,
-            depth_image,
-            rgb_message,
-            self._blue_publisher,
+        self._detect_and_publish(
+            color_name="blue",
+            mask=blue_mask,
+            depth_image=depth_image,
+            image_message=rgb_message,
+            publisher=self._blue_publisher,
+            debug_image=debug_image,
+            box_color=(60, 140, 255),
         )
 
-    def _publish_detections(self, mask, depth_image, image_message, publisher):
+        debug_msg = self._bridge.cv2_to_imgmsg(debug_image, encoding="rgb8")
+        debug_msg.header = rgb_message.header
+        self._debug_publisher.publish(debug_msg)
+
+    def _detect_and_publish(
+        self,
+        color_name,
+        mask,
+        depth_image,
+        image_message,
+        publisher,
+        debug_image,
+        box_color,
+    ):
         message = PoseArray()
         message.header.stamp = image_message.header.stamp
         message.header.frame_id = "world"
+
         min_area = int(self.get_parameter("min_component_area").value)
+        x_min = float(self.get_parameter("workspace_x_min_meters").value)
+        x_max = float(self.get_parameter("workspace_x_max_meters").value)
+        y_min = float(self.get_parameter("workspace_y_min_meters").value)
+        y_max = float(self.get_parameter("workspace_y_max_meters").value)
+        z_min = float(self.get_parameter("workspace_z_min_meters").value)
+        z_max = float(self.get_parameter("workspace_z_max_meters").value)
 
         transform = self._extrinsics
         translation = (
@@ -135,28 +183,49 @@ class ObjectDetectionNode(Node):
         )
 
         for u, v, component in component_centers(mask, min_area=min_area):
+            # Use median depth of the blob to ignore noisy edge pixels
             depth = valid_depth_median(depth_image[component])
             if depth is None:
                 continue
-            point_camera = pixel_to_camera(
-                u, v, depth, self._camera_info.k
-            )
+
+            # 2D pixel + depth -> 3D camera frame -> 3D robot 'world' frame
+            point_camera = pixel_to_camera(u, v, depth, self._camera_info.k)
             point_world = camera_to_world(point_camera, translation, rotation)
-            if not inside_sorting_workspace(
+            wx, wy, wz = (
                 float(point_world[0]),
+                float(point_world[1]),
                 float(point_world[2]),
-                float(self.get_parameter("workspace_x_min_meters").value),
-                float(self.get_parameter("workspace_x_max_meters").value),
-                float(self.get_parameter("workspace_z_min_meters").value),
-                float(self.get_parameter("workspace_z_max_meters").value),
+            )
+
+            # Filter out objects already inside the bins, the table surface, and the floor
+            if not inside_sorting_workspace(
+                wx, wy, wz, x_min, x_max, y_min, y_max, z_min, z_max
             ):
                 continue
+
             pose = Pose()
-            pose.position.x = float(point_world[0])
-            pose.position.y = float(point_world[1])
-            pose.position.z = float(point_world[2])
+            pose.position.x = wx
+            pose.position.y = wy
+            pose.position.z = wz
             pose.orientation.w = 1.0
             message.poses.append(pose)
+
+            # Draw bounding box and center marker on the debug image
+            ys, xs = np.where(component)
+            x1, x2 = int(xs.min()), int(xs.max())
+            y1, y2 = int(ys.min()), int(ys.max())
+            cv2.rectangle(debug_image, (x1, y1), (x2, y2), box_color, 2)
+            cv2.circle(debug_image, (int(round(u)), int(round(v))), 3, (0, 255, 0), -1)
+            cv2.putText(
+                debug_image,
+                f"{color_name} ({wx:.2f},{wy:.2f})",
+                (x1, max(12, y1 - 5)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.4,
+                box_color,
+                1,
+                cv2.LINE_AA,
+            )
 
         publisher.publish(message)
 
