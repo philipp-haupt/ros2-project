@@ -1,15 +1,15 @@
-# Moves the tool centre point (tcp, between the fingertips) along a straight line to a target pose.
+# Bewegt den Werkzeugmittelpunkt (TCP, zwischen den Fingerspitzen) geradlinig zu einer Zielpose.
 
-# Target pose of the tcp in the robot base frame (frame_id "world" or empty)
+# Zielpose des TCP im Roboterbasis-Koordinatensystem (frame_id „world“ oder leer)
 geometry_msgs/PoseStamped target_pose
 ---
 bool success
 string message
-# Remaining deviation of the tcp from the target pose
-float64 position_error      # m
-float64 orientation_error   # rad
+# Verbleibende Abweichung des TCP von der Zielpose
+float64 position_error      # Meter
+float64 orientation_error   # Radiant
 ---
-# Fraction of the planned path that has been commanded, 0..1
+# Anteil des geplanten Pfads, für den bereits Bewegungsbefehle gesendet wurden: 0..1
 float64 progress
-# Current distance of the tcp from the target position [m]
+# Aktueller Abstand des TCP zur Zielposition [Meter]
 float64 distance_to_target

@@ -20,7 +20,7 @@ class PlanningNode(Node):
     def __init__(self):
         super().__init__("planning_node")
 
-        # Timing, filtering, and pick-and-place height parameters (in seconds / meters)
+        # Parameter für Zeitsteuerung, Filterung und Höhen beim Aufnehmen und Ablegen (Sekunden / Meter)
         self.declare_parameter("planning_period_seconds", 0.5)
         self.declare_parameter("detection_max_age_seconds", 2.0)
         self.declare_parameter("ignore_radius_meters", 0.045)
@@ -30,12 +30,12 @@ class PlanningNode(Node):
         self.declare_parameter("grasp_surface_offset_meters", 0.025)
         self.declare_parameter("minimum_grasp_height_meters", 0.01)
 
-        # Latest detected object poses per color and when they arrived
+        # Zuletzt erkannte Objektpositionen je Farbe und deren Empfangszeitpunkt
         self._detection_positions = {"red": [], "blue": []}
         self._detection_received_at = {"red": None, "blue": None}
         self._ignored_positions = []
 
-        # State flags for the asynchronous step queue
+        # Zustandsflags für die asynchrone Schrittwarteschlange
         self._active = False
         self._halted = False
         self._current_target = None
@@ -43,7 +43,7 @@ class PlanningNode(Node):
         self._step_queue = []
         self._last_wait_log = 0.0
 
-        # Subscribe to object detections from the detection container
+        # Objekterkennungen des Erkennungscontainers abonnieren
         self.create_subscription(
             PoseArray,
             "/detect_red_object",
@@ -57,7 +57,7 @@ class PlanningNode(Node):
             10,
         )
 
-        # Action client for straight-line TCP motion, service client for the gripper
+        # Aktionsclient für geradlinige TCP-Bewegungen, Serviceclient für den Greifer
         self._move_client = ActionClient(
             self, MoveToPose, "/mj/move_to_pose"
         )
@@ -65,7 +65,7 @@ class PlanningNode(Node):
             MoveGripper, "/mj/move_gripper"
         )
 
-        # Periodically check for a new object to sort when the robot is idle
+        # Bei untätigem Roboter regelmäßig nach einem neuen zu sortierenden Objekt suchen
         self.create_timer(
             float(self.get_parameter("planning_period_seconds").value),
             self._planning_tick,
@@ -73,7 +73,7 @@ class PlanningNode(Node):
         self.get_logger().info("Pick-and-place planning node is ready")
 
     def _detection_callback(self, color, message):
-        # Motion action expects poses in the robot base frame 'world'
+        # Die Bewegungsaktion erwartet Posen im Roboterbasis-Koordinatensystem „world“
         if message.header.frame_id != "world":
             self.get_logger().warning(
                 f"Ignoring {color} detections in frame "
@@ -87,11 +87,11 @@ class PlanningNode(Node):
         self._detection_received_at[color] = time.monotonic()
 
     def _planning_tick(self):
-        # Do not start a new cycle while a motion is running or after an error halt
+        # Keinen neuen Durchlauf starten, solange eine Bewegung läuft oder nach einem Fehlerstopp
         if self._active or self._halted:
             return
 
-        # Wait until simulation action and service servers are discoverable
+        # Warten, bis Aktions- und Service-Server der Simulation verfügbar sind
         if not self._move_client.server_is_ready() or not self._gripper_client.service_is_ready():
             now = time.monotonic()
             if now - self._last_wait_log >= 5.0:
@@ -101,7 +101,7 @@ class PlanningNode(Node):
                 self._last_wait_log = now
             return
 
-        # Discard stale detections that might be older than detection_max_age_seconds
+        # Veraltete Erkennungen verwerfen, die älter als detection_max_age_seconds sein könnten
         now = time.monotonic()
         max_age = float(self.get_parameter("detection_max_age_seconds").value)
         fresh_detections = {}
@@ -130,7 +130,7 @@ class PlanningNode(Node):
             f"({position[0]:.3f}, {position[1]:.3f}, {position[2]:.3f})"
         )
 
-        # Start with the pick phase; place steps are queued once object_grasped is confirmed
+        # Mit der Aufnahmephase beginnen; Ablegeschritte werden nach Bestätigung von object_grasped eingereiht
         x, y, surface_z = position
         self._step_queue = build_pick_steps(
             x=x,
@@ -149,7 +149,7 @@ class PlanningNode(Node):
         self._run_next_step()
 
     def _run_next_step(self):
-        """Execute the next step in the queue, or finish the cycle if the queue is empty."""
+        """Den nächsten Warteschritt ausführen oder den Durchlauf bei leerer Warteschlange beenden."""
         if not self._step_queue:
             self._finish_cycle()
             return
@@ -185,7 +185,7 @@ class PlanningNode(Node):
             f"{response.width:.3f} m (grasped={response.object_grasped})"
         )
 
-        # When closing to grasp (width == 0.0), check whether an object is actually held
+        # Beim Schließen zum Greifen (width == 0.0) prüfen, ob tatsächlich ein Objekt gehalten wird
         if width == 0.0:
             color, (x, y, _) = self._current_target
             clearance_z = float(
@@ -247,7 +247,7 @@ class PlanningNode(Node):
     def _finish_cycle(self):
         color, position = self._current_target
         self._ignore_current_target(color, position)
-        # Force waiting for a fresh camera frame while the arm rests at HOME_POSITION
+        # Auf ein neues Kamerabild warten, während der Arm an HOME_POSITION ruht
         self._detection_received_at = {"red": None, "blue": None}
         self._active = False
         self._current_target = None
@@ -258,7 +258,7 @@ class PlanningNode(Node):
         self._ignored_positions.append((color, position[0], position[1]))
 
     def _abort(self, reason):
-        # Conservative stop: keep current robot/gripper state intact until inspected
+        # Vorsichtshalber anhalten: Roboter- und Greiferzustand bis zur Überprüfung beibehalten
         if self._current_target is not None:
             self._ignore_current_target(*self._current_target)
         self._step_queue = []
@@ -271,7 +271,7 @@ class PlanningNode(Node):
 
     @staticmethod
     def _pose(x, y, z):
-        # Orientation (x=1, y=0, z=0, w=0) points the gripper straight down at the table
+        # Die Orientierung (x=1, y=0, z=0, w=0) richtet den Greifer senkrecht nach unten auf den Tisch
         pose = PoseStamped()
         pose.header.frame_id = "world"
         pose.pose.position.x = float(x)

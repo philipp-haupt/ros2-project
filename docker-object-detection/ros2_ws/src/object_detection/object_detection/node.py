@@ -22,7 +22,7 @@ class ObjectDetectionNode(Node):
     def __init__(self):
         super().__init__("object_detection")
 
-        # Tunable detection and workcell parameters (values match 06_projekt.pdf)
+        # Anpassbare Erkennungs- und Arbeitszellenparameter (Werte entsprechen 06_projekt.pdf)
         self.declare_parameter("min_component_area", 80)
         self.declare_parameter("min_saturation", 70)
         self.declare_parameter("min_value", 35)
@@ -39,19 +39,19 @@ class ObjectDetectionNode(Node):
         self._extrinsics = None
         self._warned_missing_calibration = False
 
-        # Publish detected object positions separately per color as PoseArray in 'world' frame
+        # Erkannte Objektpositionen je Farbe separat als PoseArray im „world“-Koordinatensystem veröffentlichen
         self._red_publisher = self.create_publisher(
             PoseArray, "/detect_red_object", 10
         )
         self._blue_publisher = self.create_publisher(
             PoseArray, "/detect_blue_object", 10
         )
-        # Optional debug image with bounding boxes for rqt_image_view
+        # Optionales Debug-Bild mit Begrenzungsrahmen für rqt_image_view
         self._debug_publisher = self.create_publisher(
             Image, "/object_detection/debug_image", 10
         )
 
-        # Intrinsics and extrinsics are needed to project 2D pixels + depth into 3D 'world' coordinates
+        # Intrinsische und extrinsische Kameraparameter werden benötigt, um 2D-Pixel + Tiefe in 3D-„world“-Koordinaten umzurechnen
         self.create_subscription(
             CameraInfo, "/mj/camera/camera_info", self._camera_info_callback, 10
         )
@@ -62,8 +62,8 @@ class ObjectDetectionNode(Node):
             10,
         )
 
-        # Camera streams use sensor-data QoS (Best Effort) and arrive on two separate topics.
-        # ApproximateTimeSynchronizer pairs matching RGB and depth frames within sync_slop_seconds.
+        # Kameradaten verwenden Sensor-Data-QoS (Best Effort) und kommen über zwei separate Topics an.
+        # ApproximateTimeSynchronizer ordnet passende RGB- und Tiefenbilder innerhalb von sync_slop_seconds einander zu.
         rgb_subscriber = Subscriber(
             self, Image, "/mj/camera/rgb", qos_profile=qos_profile_sensor_data
         )
@@ -87,7 +87,7 @@ class ObjectDetectionNode(Node):
         self._extrinsics = message.transform
 
     def _image_callback(self, rgb_message, depth_message):
-        # Wait until we received camera intrinsics and extrinsics at least once
+        # Warten, bis intrinsische und extrinsische Kameraparameter mindestens einmal empfangen wurden
         if self._camera_info is None or self._extrinsics is None:
             if not self._warned_missing_calibration:
                 self.get_logger().warning(
@@ -96,7 +96,7 @@ class ObjectDetectionNode(Node):
                 self._warned_missing_calibration = True
             return
 
-        # Convert ROS Image messages to NumPy arrays
+        # ROS-Image-Nachrichten in NumPy-Arrays umwandeln
         try:
             rgb_image = self._bridge.imgmsg_to_cv2(
                 rgb_message, desired_encoding="rgb8"
@@ -114,14 +114,14 @@ class ObjectDetectionNode(Node):
             )
             return
 
-        # Segment red and blue pixels in HSV color space
+        # Rote und blaue Pixel im HSV-Farbraum segmentieren
         red_mask, blue_mask = build_color_masks(
             rgb_image,
             min_saturation=int(self.get_parameter("min_saturation").value),
             min_value=int(self.get_parameter("min_value").value),
         )
 
-        # Draw detections onto a debug image copy (useful in rqt_image_view)
+        # Erkannte Objekte in eine Kopie des Debug-Bildes einzeichnen (nützlich in rqt_image_view)
         debug_image = rgb_image.copy()
 
         self._detect_and_publish(
@@ -183,12 +183,12 @@ class ObjectDetectionNode(Node):
         )
 
         for u, v, component in component_centers(mask, min_area=min_area):
-            # Use median depth of the blob to ignore noisy edge pixels
+            # Den Median der Blob-Tiefe verwenden, um verrauschte Randpixel zu ignorieren
             depth = valid_depth_median(depth_image[component])
             if depth is None:
                 continue
 
-            # 2D pixel + depth -> 3D camera frame -> 3D robot 'world' frame
+            # 2D-Pixel + Tiefe -> 3D-Kamerakoordinatensystem -> 3D-Roboterkoordinatensystem „world“
             point_camera = pixel_to_camera(u, v, depth, self._camera_info.k)
             point_world = camera_to_world(point_camera, translation, rotation)
             wx, wy, wz = (
@@ -197,7 +197,7 @@ class ObjectDetectionNode(Node):
                 float(point_world[2]),
             )
 
-            # Filter out objects already inside the bins, the table surface, and the floor
+            # Objekte in den Behältern sowie auf der Tischfläche und dem Boden herausfiltern
             if not inside_sorting_workspace(
                 wx, wy, wz, x_min, x_max, y_min, y_max, z_min, z_max
             ):
@@ -210,7 +210,7 @@ class ObjectDetectionNode(Node):
             pose.orientation.w = 1.0
             message.poses.append(pose)
 
-            # Draw bounding box and center marker on the debug image
+            # Begrenzungsrahmen und Mittelpunkt im Debug-Bild einzeichnen
             ys, xs = np.where(component)
             x1, x2 = int(xs.min()), int(xs.max())
             y1, y2 = int(ys.min()), int(ys.max())

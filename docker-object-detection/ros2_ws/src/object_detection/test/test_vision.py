@@ -62,19 +62,19 @@ class VisionTests(unittest.TestCase):
             camera_to_world((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0, 0, 0, 0))
 
     def test_workspace_filter_matches_search_area(self):
-        # Inside search area: x in [-0.25, 0.25], y in [0.20, 0.80], z in [0.005, 0.15]
+        # Innerhalb des Suchbereichs: x in [-0.25, 0.25], y in [0.20, 0.80], z in [0.005, 0.15]
         self.assertTrue(
             inside_sorting_workspace(
                 0.20, 0.45, 0.05, -0.25, 0.25, 0.20, 0.80, 0.005, 0.15
             )
         )
-        # Inside right bin (x > 0.25) -> excluded
+        # Im rechten Behälter (x > 0.25) -> ausgeschlossen
         self.assertFalse(
             inside_sorting_workspace(
                 0.40, 0.45, 0.05, -0.25, 0.25, 0.20, 0.80, 0.005, 0.15
             )
         )
-        # Behind robot base / outside y search area -> excluded
+        # Hinter der Roboterbasis / außerhalb des y-Suchbereichs -> ausgeschlossen
         self.assertFalse(
             inside_sorting_workspace(
                 0.0, 0.10, 0.05, -0.25, 0.25, 0.20, 0.80, 0.005, 0.15
@@ -85,7 +85,7 @@ class VisionTests(unittest.TestCase):
                 0.0, 0.90, 0.05, -0.25, 0.25, 0.20, 0.80, 0.005, 0.15
             )
         )
-        # Floor below table or too high above table -> excluded
+        # Boden unter dem Tisch oder zu weit über dem Tisch -> ausgeschlossen
         self.assertFalse(
             inside_sorting_workspace(
                 0.10, 0.45, -0.70, -0.25, 0.25, 0.20, 0.80, 0.005, 0.15

@@ -1,37 +1,37 @@
-# Starts the project: `docker compose up` (add --build once your own components are in here).
+# Startet das Projekt: `docker compose up` (sobald eigene Komponenten enthalten sind, einmalig --build ergänzen).
 #
-# The simulation and both student components run as separate ROS 2 containers.
+# Die Simulation und beide Studierendenkomponenten laufen in separaten ROS-2-Containern.
 #
-# Settings can be given in the shell or in a .env file in this folder, e.g.
+# Einstellungen können in der Shell oder in einer .env-Datei in diesem Ordner angegeben werden, z. B.:
 #   ROS_DOMAIN_ID=42 VIEWER=false docker compose up
 services:
-  # MuJoCo simulation of the workcell: robot, gripper and camera (see docker-mujoco-sim/README.md)
+  # MuJoCo-Simulation der Arbeitszelle: Roboter, Greifer und Kamera (siehe docker-mujoco-sim/README.md)
   sim:
-    # humble-amd64 for most PCs, humble-arm64 for arm64 machines (e.g. a Linux VM on a Mac with
-    # Apple silicon): set SIM_IMAGE_TAG=humble-arm64 in the .env file there
+    # humble-amd64 für die meisten PCs, humble-arm64 für arm64-Rechner (z. B. eine Linux-VM auf einem Mac mit
+    # Apple-Chip): Dort in der .env-Datei SIM_IMAGE_TAG=humble-arm64 setzen
     image: ghcr.io/rkim251-sw-engineering/mujoco-ros2-sim:${SIM_IMAGE_TAG:-humble-amd64}
     container_name: mujoco-sim
     command: >-
       ros2 launch mujoco_sim sim.launch.py viewer:=${VIEWER:-true}
       viewer_camera:=${VIEWER_CAMERA:-free} viewer_ui:=${VIEWER_UI:-true}
-    # Host network + IPC so that the containers see each other's ROS 2 topics
+    # Host-Netzwerk + IPC, damit die Container die ROS-2-Topics der anderen Container sehen
     network_mode: host
     ipc: host
     environment:
       - DISPLAY=${DISPLAY:-:0}
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-      # Offscreen rendering backend (camera images): egl = GPU, osmesa = CPU fallback
+      # Hintergrund-Rendering für Kamerabilder: egl = GPU, osmesa = CPU-Ausweichlösung
       - MUJOCO_GL=${MUJOCO_GL:-egl}
     volumes:
-      # Viewer window on the host display
+      # Viewer-Fenster auf dem Host-Bildschirm
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-    # GPU access for Mesa (Intel/AMD). Group IDs are the host's `video` and `render` groups.
+    # GPU-Zugriff für Mesa (Intel/AMD). Die Gruppen-IDs entsprechen den Host-Gruppen `video` und `render`.
     devices:
       - /dev/dri:/dev/dri
     group_add:
       - "${VIDEO_GID:-44}"
       - "${RENDER_GID:-109}"
-    # ros2 launch shuts its nodes down cleanly on Ctrl+C, not on the default SIGTERM
+    # ros2 launch beendet seine Nodes mit Ctrl+C ordnungsgemäß, nicht mit dem standardmäßigen SIGTERM
     stop_signal: SIGINT
 
   object_detection:
@@ -56,4 +56,3 @@ services:
       - sim
       - object_detection
     stop_signal: SIGINT
-

@@ -49,7 +49,7 @@ class PlanningUtilsTests(unittest.TestCase):
         self.assertEqual(pick[3], ("gripper", 0.0))
 
         place = build_place_steps(0.10, 0.50, "red", clearance_height=0.35, drop_height=0.20)
-        # Must lift over bin and transit before returning to home pose
+        # Vor der Rückkehr zur Ausgangsposition über den Behälter und den Transitwegpunkt anheben
         self.assertEqual(place[0], ("move", (0.10, 0.50, 0.35)))
         self.assertEqual(place[1], ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)))
         self.assertEqual(place[2], ("move", (-0.40, 0.45, 0.35)))
