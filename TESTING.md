@@ -148,6 +148,7 @@ Erwartung: Der Roboter fährt geradlinig über den Tisch, liefert Feedback (`pro
 Für einen sauberen Start zunächst alte Container beenden und dann das Gesamtsystem starten:
 
 ```bash
+xhost +local:   # Einmalig zum Fenster offen halten
 docker compose down
 docker compose up --build -d
 ```
@@ -194,5 +195,7 @@ docker compose down
   Ohne Intel/AMD-GPU im Container (`RENDER_GID` prüfen oder fehlendes `/dev/dri`) die Datei `docker-compose.nogpu.yml` mit `MUJOCO_GL=osmesa` verwenden.
 - **`No object grasped` bei kleinem Bauteil:**
   In `object_detection` das Debug-Bild (`/object_detection/debug_image`) prüfen, ob der Schwerpunkt sauber auf dem Objekt liegt, und in `task_planning` ggf. `grasp_surface_offset_meters` anpassen.
+- **`Gripper command ... failed: gripper did not come to rest in time`:**
+  Der Planner wiederholt diesen Greiferbefehl nach `0.5 s` einmal. Wenn auch der zweite Versuch fehlschlägt, hält er sicherheitshalber an. Roboter und Simulation prüfen; anschließend erst den Planner mit `docker compose up -d --build task_planning` neu starten.
 - **Action meldet `no inverse kinematics solution`:**
   Prüfen, ob die angeforderte Zielpose erreichbar ist und über den zentralen Transitpunkt `(0.0, 0.45, 0.35)` angefahren wird. Bei einem Abbruch (`Sorting halted`) die Simulation mit `docker compose down && docker compose up` sauber zurücksetzen.

@@ -42,6 +42,7 @@ class PlanningNode(Node):
         self._grasped_current = False
         self._step_queue = []
         self._last_wait_log = 0.0
+        self._gripper_retry_timer = None
 
         # Objekterkennungen des Erkennungscontainers abonnieren
         self.create_subscription(
