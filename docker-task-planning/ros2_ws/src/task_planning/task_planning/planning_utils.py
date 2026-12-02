@@ -3,6 +3,12 @@ BIN_POSITIONS = {
     "red": (-0.40, 0.45),   # linker Behälter
     "blue": (0.40, 0.45),   # rechter Behälter
 }
+BIN_SLOT_OFFSETS = (
+    (-0.07, -0.10),
+    (0.07, -0.10),
+    (-0.07, 0.10),
+    (0.07, 0.10),
+)
 WORKCELL_TRANSIT_POSITION = (0.0, 0.45)
 HOME_POSITION = (-0.134, 0.25, 0.40)
 
@@ -55,17 +61,22 @@ def build_pick_steps(
     ]
 
 
-def build_place_steps(x, y, color, clearance_height, drop_height):
+def build_place_steps(
+    x, y, color, clearance_height, drop_height, placement_index=0
+):
     """Die sichere Schrittfolge zum Anheben, Transit, Ablegen im Behälter und Zurückfahren zur Ausgangsposition erstellen."""
     bin_x, bin_y = BIN_POSITIONS[color]
+    slot_x, slot_y = BIN_SLOT_OFFSETS[placement_index]
+    drop_x = bin_x + slot_x
+    drop_y = bin_y + slot_y
     transit_x, transit_y = WORKCELL_TRANSIT_POSITION
     return [
         ("move", (x, y, clearance_height)),          # Senkrecht vom Tisch anheben
         ("move", (transit_x, transit_y, clearance_height)),  # Zentralen Wegpunkt für geradlinige inverse Kinematik anfahren
-        ("move", (bin_x, bin_y, clearance_height)),  # Über den Zielbehälter fahren
-        ("move", (bin_x, bin_y, drop_height)),       # In die Behälteröffnung absenken
+        ("move", (drop_x, drop_y, clearance_height)),  # Über den nächsten Ablageplatz fahren
+        ("move", (drop_x, drop_y, drop_height)),       # In die Behälteröffnung absenken
         ("gripper", 0.085),                          # Objekt freigeben
-        ("move", (bin_x, bin_y, clearance_height)),  # Senkrecht aus dem Behälter anheben
+        ("move", (drop_x, drop_y, clearance_height)),  # Senkrecht aus dem Behälter anheben
         ("move", (transit_x, transit_y, clearance_height)),  # Über den zentralen Transitwegpunkt zurückfahren
         ("move", HOME_POSITION),                     # Kamerasichtfeld freigeben
     ]

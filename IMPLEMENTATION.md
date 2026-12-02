@@ -142,10 +142,10 @@ Auch die Planung ist sauber in reine Hilfsfunktionen und ROS-2-Ausführung getre
        3. Auf Greifhöhe absenken (`grasp_z`)
        4. Greifer schließen (`0.0 m`)
      - **Greifprüfung (`_on_gripper_response`):**
-       - Ist `response.object_grasped == True`, wird die **Place-Phase (`build_place_steps`)** eingereiht:
+       - Ist `response.object_grasped == True`, wird die **Place-Phase (`build_place_steps`)** mit dem nächsten Ablageplatz der Objektfarbe eingereiht. Der jeweilige Zähler wird erst nach Abschluss des Sortierzyklus erhöht:
          1. Senkrecht über Objekt anheben (`clearance_height = 0.35 m`)
          2. Zum zentralen Transitpunkt `(0.0, 0.45, 0.35)` fahren
-         3. Über den passenden Behälter fahren (`red -> (-0.40, 0.45, 0.35)`, `blue -> (+0.40, 0.45, 0.35)`)
+         3. Über den nächsten Ablageplatz im Behälter fahren: vier feste Positionen im 2×2-Raster mit `±0.07 m` in x und `±0.10 m` in y um den jeweiligen Behältermittelpunkt
          4. In den Behälter absenken (`drop_height = 0.20 m`)
          5. Greifer öffnen (`0.085 m`)
          6. **Senkrecht aus dem Behälter anheben** `(bin_x, bin_y, 0.35)`

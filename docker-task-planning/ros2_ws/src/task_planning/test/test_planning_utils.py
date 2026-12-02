@@ -2,6 +2,7 @@ import unittest
 
 from task_planning.planning_utils import (
     BIN_POSITIONS,
+    BIN_SLOT_OFFSETS,
     HOME_POSITION,
     WORKCELL_TRANSIT_POSITION,
     build_pick_steps,
@@ -49,15 +50,38 @@ class PlanningUtilsTests(unittest.TestCase):
         self.assertEqual(pick[3], ("gripper", 0.0))
 
         place = build_place_steps(0.10, 0.50, "red", clearance_height=0.35, drop_height=0.20)
+        red_drop_position = (
+            BIN_POSITIONS["red"][0] + BIN_SLOT_OFFSETS[0][0],
+            BIN_POSITIONS["red"][1] + BIN_SLOT_OFFSETS[0][1],
+        )
         # Vor der Rückkehr zur Ausgangsposition über den Behälter und den Transitwegpunkt anheben
         self.assertEqual(place[0], ("move", (0.10, 0.50, 0.35)))
         self.assertEqual(place[1], ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)))
-        self.assertEqual(place[2], ("move", (-0.40, 0.45, 0.35)))
-        self.assertEqual(place[3], ("move", (-0.40, 0.45, 0.20)))
+        self.assertEqual(place[2], ("move", (*red_drop_position, 0.35)))
+        self.assertEqual(place[3], ("move", (*red_drop_position, 0.20)))
         self.assertEqual(place[4], ("gripper", 0.085))
-        self.assertEqual(place[5], ("move", (-0.40, 0.45, 0.35)))
+        self.assertEqual(place[5], ("move", (*red_drop_position, 0.35)))
         self.assertEqual(place[6], ("move", (*WORKCELL_TRANSIT_POSITION, 0.35)))
         self.assertEqual(place[7], ("move", HOME_POSITION))
+
+    def test_each_color_uses_four_distinct_drop_positions_inside_its_bin(self):
+        for color, (bin_x, bin_y) in BIN_POSITIONS.items():
+            positions = []
+            for placement_index in range(len(BIN_SLOT_OFFSETS)):
+                steps = build_place_steps(
+                    0.0,
+                    0.5,
+                    color,
+                    clearance_height=0.35,
+                    drop_height=0.20,
+                    placement_index=placement_index,
+                )
+                positions.append(steps[3][1][:2])
+
+            self.assertEqual(len(set(positions)), 4)
+            for x, y in positions:
+                self.assertLessEqual(abs(x - bin_x), 0.14)
+                self.assertLessEqual(abs(y - bin_y), 0.19)
 
     def test_retreat_steps_return_home_via_transit(self):
         retreat = build_retreat_steps(0.10, 0.50, approach_height=0.30, clearance_height=0.35)

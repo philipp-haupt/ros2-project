@@ -171,7 +171,7 @@ docker compose logs -f task_planning
 2. Es erscheint **keine** Meldung `Sorting halted:` und idealerweise keine Warnung `No object grasped`.
 3. Nach dem achten Teil kehrt der Roboter in die `HOME_POSITION` `(-0.134, 0.25, 0.40)` zurück.
 4. Ein anschließendes `ros2 topic echo --once /detect_red_object` und `/detect_blue_object` liefert leere `poses: []`-Listen (der zentrale Suchbereich zwischen den Behältern ist leer).
-5. Im MuJoCo-Viewer liegen alle roten Teile im linken Behälter (`x = -0.40`) und alle blauen Teile im rechten Behälter (`x = +0.40`).
+5. Im MuJoCo-Viewer liegen alle roten Teile im linken Behälter (`x = -0.40`) und alle blauen Teile im rechten Behälter (`x = +0.40`); je Farbe werden die vier Teile auf unterschiedlichen Positionen in einem 2×2-Raster abgelegt.
 
 ---
 

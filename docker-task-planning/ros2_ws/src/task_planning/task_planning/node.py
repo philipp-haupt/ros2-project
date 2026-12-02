@@ -34,6 +34,7 @@ class PlanningNode(Node):
         self._detection_positions = {"red": [], "blue": []}
         self._detection_received_at = {"red": None, "blue": None}
         self._ignored_positions = []
+        self._sorted_counts = {"red": 0, "blue": 0}
 
         # Zustandsflags für die asynchrone Schrittwarteschlange
         self._active = False
@@ -163,21 +164,36 @@ class PlanningNode(Node):
         else:
             self._abort(f"Unknown planning step: {step_type}")
 
-    def _send_gripper_request(self, width):
+    def _send_gripper_request(self, width, attempt=1):
         request = MoveGripper.Request()
         request.width = float(width)
         future = self._gripper_client.call_async(request)
         future.add_done_callback(
-            lambda completed: self._on_gripper_response(completed, width)
+            lambda completed: self._on_gripper_response(
+                completed, width, attempt
+            )
         )
 
-    def _on_gripper_response(self, future, width):
+    def _on_gripper_response(self, future, width, attempt):
         exception = future.exception()
         if exception is not None:
             self._abort(f"Gripper service call failed: {exception}")
             return
         response = future.result()
         if not response.success:
+            if (
+                "did not come to rest in time" in response.message.lower()
+                and attempt < 2
+            ):
+                self.get_logger().warning(
+                    f"{response.message}; retrying the "
+                    f"{width:.3f} m command once after 0.5 s"
+                )
+                self._gripper_retry_timer = self.create_timer(
+                    0.5,
+                    lambda: self._retry_gripper_request(width, attempt + 1),
+                )
+                return
             self._abort(f"Gripper command ({width:.3f} m) failed: {response.message}")
             return
 
@@ -196,7 +212,12 @@ class PlanningNode(Node):
                 self._grasped_current = True
                 drop_z = float(self.get_parameter("drop_height_meters").value)
                 self._step_queue = build_place_steps(
-                    x, y, color, clearance_z, drop_z
+                    x,
+                    y,
+                    color,
+                    clearance_z,
+                    drop_z,
+                    placement_index=self._sorted_counts[color],
                 )
             else:
                 self.get_logger().warning(
@@ -211,6 +232,14 @@ class PlanningNode(Node):
                 )
 
         self._run_next_step()
+
+    def _retry_gripper_request(self, width, attempt):
+        timer = self._gripper_retry_timer
+        self._gripper_retry_timer = None
+        if timer is not None:
+            timer.cancel()
+            self.destroy_timer(timer)
+        self._send_gripper_request(width, attempt)
 
     def _send_move_goal(self, pose):
         goal = MoveToPose.Goal()
@@ -253,12 +282,17 @@ class PlanningNode(Node):
         self._active = False
         self._current_target = None
         if self._grasped_current:
+            self._sorted_counts[color] += 1
             self.get_logger().info(f"Successfully sorted {color} object")
 
     def _ignore_current_target(self, color, position):
         self._ignored_positions.append((color, position[0], position[1]))
 
     def _abort(self, reason):
+        if self._gripper_retry_timer is not None:
+            self._gripper_retry_timer.cancel()
+            self.destroy_timer(self._gripper_retry_timer)
+            self._gripper_retry_timer = None
         # Vorsichtshalber anhalten: Roboter- und Greiferzustand bis zur Überprüfung beibehalten
         if self._current_target is not None:
             self._ignore_current_target(*self._current_target)
