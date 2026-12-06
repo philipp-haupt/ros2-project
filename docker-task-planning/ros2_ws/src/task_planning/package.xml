@@ -4,7 +4,7 @@
   <name>task_planning</name>
   <version>0.1.0</version>
   <description>Sort detected red and blue objects into their workcell bins.</description>
-  <maintainer email="student@example.com">Project team</maintainer>
+  <maintainer email="haph1030@h-ka.de">Philipp Haupt</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

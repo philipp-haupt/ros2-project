@@ -66,7 +66,7 @@ def build_place_steps(
 ):
     """Die sichere Schrittfolge zum Anheben, Transit, Ablegen im Behälter und Zurückfahren zur Ausgangsposition erstellen."""
     bin_x, bin_y = BIN_POSITIONS[color]
-    slot_x, slot_y = BIN_SLOT_OFFSETS[placement_index]
+    slot_x, slot_y = BIN_SLOT_OFFSETS[placement_index % len(BIN_SLOT_OFFSETS)]
     drop_x = bin_x + slot_x
     drop_y = bin_y + slot_y
     transit_x, transit_y = WORKCELL_TRANSIT_POSITION

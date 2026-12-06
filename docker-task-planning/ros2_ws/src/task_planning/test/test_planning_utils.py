@@ -83,6 +83,11 @@ class PlanningUtilsTests(unittest.TestCase):
                 self.assertLessEqual(abs(x - bin_x), 0.14)
                 self.assertLessEqual(abs(y - bin_y), 0.19)
 
+    def test_placement_index_wraps_around_for_more_than_four_objects(self):
+        first = build_place_steps(0.0, 0.5, "red", 0.35, 0.20, placement_index=0)
+        fifth = build_place_steps(0.0, 0.5, "red", 0.35, 0.20, placement_index=4)
+        self.assertEqual(first[3], fifth[3])
+
     def test_retreat_steps_return_home_via_transit(self):
         retreat = build_retreat_steps(0.10, 0.50, approach_height=0.30, clearance_height=0.35)
         self.assertEqual(
