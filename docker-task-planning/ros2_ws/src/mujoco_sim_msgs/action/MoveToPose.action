@@ -1,0 +1,15 @@
+# Bewegt den Werkzeugmittelpunkt (TCP, zwischen den Fingerspitzen) geradlinig zu einer Zielpose.
+
+# Zielpose des TCP im Roboterbasis-Koordinatensystem (frame_id „world“ oder leer)
+geometry_msgs/PoseStamped target_pose
+---
+bool success
+string message
+# Verbleibende Abweichung des TCP von der Zielpose
+float64 position_error      # Meter
+float64 orientation_error   # Radiant
+---
+# Anteil des geplanten Pfads, für den bereits Bewegungsbefehle gesendet wurden: 0..1
+float64 progress
+# Aktueller Abstand des TCP zur Zielposition [Meter]
+float64 distance_to_target

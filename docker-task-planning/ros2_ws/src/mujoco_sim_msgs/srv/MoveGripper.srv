@@ -1,0 +1,11 @@
+# Bewegt die Greiferfinger und wartet, bis sie zum Stillstand gekommen sind.
+
+# Öffnungsweite zwischen den Fingerspitzen in Metern: 0.085 = vollständig geöffnet, 0.0 = geschlossen
+float64 width
+---
+bool success
+string message
+# Gemessene Öffnungsweite nach der Bewegung [Meter]
+float64 width
+# Die Finger wurden von einem Objekt gestoppt, bevor die angeforderte Öffnungsweite erreicht war
+bool object_grasped
