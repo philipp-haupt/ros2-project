@@ -40,13 +40,3 @@ Falls nötig, können Werte in einer `.env`-Datei neben `docker-compose.yml` ang
 - **Mehrere Gruppen im selben Netz:** eigene `ROS_DOMAIN_ID` (z. B. `42`) in allen Containern setzen.
 
 Weitere Details zur Simulation stehen in [docker-mujoco-sim/README.md](docker-mujoco-sim/README.md).
-
-## Unit-Tests in den Containern
-
-```bash
-docker compose run --rm --no-deps --entrypoint /bin/bash object_detection -lc \
-  'source /opt/ros/humble/setup.bash && source /workspace/install/setup.bash && cd /workspace && colcon test --event-handlers console_direct+ && colcon test-result --verbose'
-
-docker compose run --rm --no-deps --entrypoint /bin/bash task_planning -lc \
-  'source /opt/ros/humble/setup.bash && source /workspace/install/setup.bash && cd /workspace && colcon test --event-handlers console_direct+ && colcon test-result --verbose'
-```

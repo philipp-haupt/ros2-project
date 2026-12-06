@@ -5,7 +5,6 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-numpy \
     python3-opencv \
-    python3-pytest \
     ros-humble-cv-bridge \
     ros-humble-message-filters \
     && rm -rf /var/lib/apt/lists/*

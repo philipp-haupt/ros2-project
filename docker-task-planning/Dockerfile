@@ -2,10 +2,6 @@ FROM ros:humble-ros-base-jammy
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3-pytest \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /workspace
 COPY ros2_ws/src/ /workspace/src/
 
